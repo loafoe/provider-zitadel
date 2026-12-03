@@ -7,11 +7,13 @@
   ],
   "labels": ["dependencies"],
   "prHourlyLimit": 0,
+  "minimumReleaseAge": "2 days",
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["dependencies", "security"],
-    "schedule": ["at any time"]
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null
   },
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
   "ignorePaths": ["**/_output/**", "**/.cache/**", "**/.work/**"],
@@ -181,6 +183,12 @@
     {
       "matchFileNames": ["cluster/local/integration_tests.sh"],
       "groupName": "integration test environment"
+    },
+    {
+      "description": "Renovate itself ships near-daily, so a release-age gate on it never clears -- grouping it with slower binaries under 'ci tooling' silently stalled that whole group's PR forever (fixed by removing minimumReleaseAge entirely in 4a8c427). Re-adding the gate: exempt just this one dependency instead of dropping the gate again.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["renovate"],
+      "minimumReleaseAge": null
     }
   ]
 }
