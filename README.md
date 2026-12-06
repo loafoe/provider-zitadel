@@ -53,6 +53,28 @@ pins this repository's release workflow as the only accepted signer:
 kubectl apply -f examples/imageconfig-signature-verification.yaml
 ```
 
+### Installing only the kinds you use
+
+The provider declares Crossplane's `safe-start` capability. By default Crossplane
+activates every kind, as before. A cluster that starts Crossplane with
+`provider.defaultActivations` set to an empty list gets only the kinds a
+`ManagedResourceActivationPolicy` names, and each controller starts once the CRD
+of its kind exists:
+
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: zitadel
+spec:
+  activate:
+    - organizations.zitadel.m.crossplane.io
+    - projects.zitadel.m.crossplane.io
+```
+
+Activate the kinds your references point at as well: a `Project` that names its
+organization through `organizationRef` needs the `Organization` kind.
+
 ### If the install fails
 
 `crossplane xpkg install provider ghcr.io/loafoe/provider-zitadel:<version>`

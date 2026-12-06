@@ -85,6 +85,14 @@ All notable changes to this provider are recorded here. The format follows
 
 ### Added
 
+- **The `safe-start` capability.** With it, Crossplane installs the CRD of a
+  managed resource kind only once a `ManagedResourceActivationPolicy` activates
+  it, so a cluster pays only for the kinds it uses rather than for all of them.
+  Each controller waits for the CRD of its kind and starts once it exists.
+  Crossplane's default policy activates every kind, so nothing changes for an
+  installation that does not opt in. A provider that cannot watch
+  `CustomResourceDefinitions` starts every controller at once, as before.
+
 - **`HumanUser` accepts `hashedPasswordSecretRef` for migrations.** The value is
   an already hashed initial password, read from a secret like the plaintext one,
   and passed to Zitadel as a hashed password rather than hashed again or sent as

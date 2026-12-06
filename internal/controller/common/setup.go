@@ -137,7 +137,39 @@ func (c *externalClient) Delete(ctx context.Context, mg resource.Managed) (manag
 // SetupManagedResourceController wires up the Crossplane managed resource
 // reconciler for a single kind, applying the feature flags and metric options
 // of the supplied controller options.
+//
+// When the options carry a Gate, the controller is not started here. It is
+// registered with the gate and started once the CRD of its kind exists. With
+// the safe-start capability, Crossplane installs that CRD only after a
+// ManagedResourceActivationPolicy activates the kind, and a controller watching
+// a kind without a CRD would fail.
 func SetupManagedResourceController(mgr ctrl.Manager, o controller.Options, groupKind string, gvk schema.GroupVersionKind, obj client.Object, list resource.ManagedList, newExternal NewExternalClientFn) error {
+	return setupWhenReady(o.Gate, gvk, func() error {
+		return setupManagedResourceController(mgr, o, groupKind, gvk, obj, list, newExternal)
+	})
+}
+
+// setupWhenReady runs setup now when there is no gate. Otherwise it registers
+// setup with the gate, to run once the CRD of gvk exists.
+//
+// A setup that fails after the manager has started has nobody left to return
+// its error to, so it panics. The provider restarts and tries again, as it
+// would have done had the same error stopped it at startup.
+func setupWhenReady(g controller.Gate, gvk schema.GroupVersionKind, setup func() error) error {
+	if g == nil {
+		return setup()
+	}
+
+	g.Register(func() {
+		if err := setup(); err != nil {
+			panic(errors.Wrapf(err, "cannot set up the controller for %s", gvk))
+		}
+	}, gvk)
+
+	return nil
+}
+
+func setupManagedResourceController(mgr ctrl.Manager, o controller.Options, groupKind string, gvk schema.GroupVersionKind, obj client.Object, list resource.ManagedList, newExternal NewExternalClientFn) error {
 	name := managed.ControllerName(groupKind)
 
 	// One cache for the whole provider, so that a resource, the organization it

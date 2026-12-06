@@ -10,4 +10,8 @@ metadata:
       A native Crossplane provider for Zitadel.
   icon: https://raw.githubusercontent.com/zitadel/zitadel/main/docs/img/zitadel-logo.png
 spec:
-  capabilities: []
+  # safe-start: Crossplane installs the CRD of a managed resource kind only once a
+  # ManagedResourceActivationPolicy activates it, and the controllers wait for
+  # their CRD to exist (see cmd/provider/main.go).
+  capabilities:
+    - safe-start
