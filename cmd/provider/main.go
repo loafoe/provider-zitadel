@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	authv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -92,6 +93,16 @@ func main() {
 	cfg, err := ctrl.GetConfig()
 	kingpin.FatalIfError(err, "Cannot get API server rest config")
 
+	// ctrl.NewManager defaults to the client-go scheme.Scheme singleton (we
+	// never set Options.Scheme), and building the cache below - which has a
+	// ByObject entry keyed on *apiextensionsv1.CustomResourceDefinition - needs
+	// that type (and ours) registered on it right away, during this call. So
+	// these AddToScheme calls must happen before NewManager, not after: adding
+	// them to mgr.GetScheme() once NewManager has already returned is too late
+	// for the cache it already built, and fails manager construction outright.
+	kingpin.FatalIfError(apis.AddToScheme(clientgoscheme.Scheme), "Cannot add Zitadel APIs to scheme")
+	kingpin.FatalIfError(apiextensionsv1.AddToScheme(clientgoscheme.Scheme), "Cannot add CustomResourceDefinition to scheme")
+
 	mgr, err := ctrl.NewManager(ratelimiter.LimitRESTConfig(cfg, *maxReconcileRate), ctrl.Options{
 		// SyncPeriod in ctrl.Options has been removed since controller-runtime v0.16.0
 		// The recommended way is to move it to cache.Options instead
@@ -128,9 +139,6 @@ func main() {
 		RenewDeadline:              func() *time.Duration { d := 50 * time.Second; return &d }(),
 	})
 	kingpin.FatalIfError(err, "Cannot create controller manager")
-
-	kingpin.FatalIfError(apis.AddToScheme(mgr.GetScheme()), "Cannot add Zitadel APIs to scheme")
-	kingpin.FatalIfError(apiextensionsv1.AddToScheme(mgr.GetScheme()), "Cannot add CustomResourceDefinition to scheme")
 
 	metricRecorder := managed.NewMRMetricRecorder()
 	stateMetrics := statemetrics.NewMRStateMetrics()
