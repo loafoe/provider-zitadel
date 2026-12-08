@@ -18,6 +18,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -25,11 +26,15 @@ import (
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
+	"github.com/pkg/errors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	authv1 "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -37,13 +42,17 @@ import (
 	changelogsv1alpha1 "github.com/crossplane/crossplane-runtime/v2/apis/changelogs/proto/v1alpha1"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/gate"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/customresourcesgate"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/statemetrics"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/loafoe/provider-zitadel/apis"
+	apisv1alpha1 "github.com/loafoe/provider-zitadel/apis/v1alpha1"
+	zitadelv1alpha1 "github.com/loafoe/provider-zitadel/apis/zitadel/v1alpha1"
 	zitadel "github.com/loafoe/provider-zitadel/internal/controller"
 	"github.com/loafoe/provider-zitadel/internal/version"
 )
@@ -88,6 +97,16 @@ func main() {
 		// The recommended way is to move it to cache.Options instead
 		Cache: cache.Options{
 			SyncPeriod: syncInterval,
+
+			// The CRD gate below watches every CustomResourceDefinition in the
+			// cluster, but needs only their names, versions and conditions.
+			// Dropping their schemas keeps a cluster with many CRDs from
+			// filling the cache.
+			ByObject: map[client.Object]cache.ByObject{
+				&apiextensionsv1.CustomResourceDefinition{}: {
+					Transform: customresourcesgate.TransformStripCRDSchema,
+				},
+			},
 		},
 
 		// Configure metrics endpoint
@@ -152,6 +171,55 @@ func main() {
 		o.ChangeLogOptions = &clo
 	}
 
+	// safe-start: each managed resource controller waits for the CRD of its kind,
+	// which Crossplane installs only once the kind is activated. That needs read
+	// access to CRDs. Crossplane grants it to providers that declare the
+	// capability; without it the controllers start at once, as before.
+	canSafeStart, err := canWatchCRDs(context.Background(), mgr)
+	kingpin.FatalIfError(err, "Cannot check whether CustomResourceDefinitions can be watched")
+	if canSafeStart {
+		o.Gate = new(gate.Gate[schema.GroupVersionKind])
+		kingpin.FatalIfError(customresourcesgate.Setup(mgr, controller.Options{
+			Logger:                  log,
+			Gate:                    o.Gate,
+			MaxConcurrentReconciles: 1,
+			Groups:                  []string{apisv1alpha1.Group, zitadelv1alpha1.Group},
+		}), "Cannot setup the CustomResourceDefinition gate")
+	} else {
+		log.Info("Cannot watch CustomResourceDefinitions, so safe-start is disabled and every controller starts now")
+	}
+
 	kingpin.FatalIfError(zitadel.Setup(mgr, o), "Cannot setup Zitadel controllers")
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
+}
+
+// canWatchCRDs reports whether the provider may get, list and watch
+// CustomResourceDefinitions, which the CRD gate needs.
+func canWatchCRDs(ctx context.Context, mgr ctrl.Manager) (bool, error) {
+	if err := authv1.AddToScheme(mgr.GetScheme()); err != nil {
+		return false, errors.Wrap(err, "cannot add the authorization API to the scheme")
+	}
+
+	for _, verb := range []string{"get", "list", "watch"} {
+		sar := &authv1.SelfSubjectAccessReview{
+			Spec: authv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authv1.ResourceAttributes{
+					Group:    apiextensionsv1.GroupName,
+					Resource: "customresourcedefinitions",
+					Verb:     verb,
+				},
+			},
+		}
+		// The manager's cached client has not started yet, but a create always
+		// goes straight to the API server.
+		if err := mgr.GetClient().Create(ctx, sar); err != nil {
+			return false, errors.Wrapf(err, "cannot review access to %s CustomResourceDefinitions", verb)
+		}
+
+		if !sar.Status.Allowed {
+			return false, nil
+		}
+	}
+
+	return true, nil
 }
