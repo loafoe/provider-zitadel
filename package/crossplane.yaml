@@ -15,3 +15,26 @@ spec:
   # their CRD to exist (see cmd/provider/main.go).
   capabilities:
     - safe-start
+  controller:
+    # canWatchCRDs (cmd/provider/main.go) probes get/list/watch on
+    # CustomResourceDefinitions via a SelfSubjectAccessReview before enabling
+    # the safe-start gate, and falls back to "every controller starts now"
+    # if denied. Declaring the capability above with no matching RBAC grant
+    # here means that probe always fails: the RBAC manager generates this
+    # provider's ClusterRole purely from the CRDs it ships (full access to
+    # its own managed resource types), which says nothing about the
+    # apiextensions.k8s.io group CRDs themselves live in. Without this,
+    # safe-start silently never activates on any cluster -- confirmed live
+    # on rpi: v0.5.1 ("Cannot create controller manager" crash fixed) still
+    # logged "Cannot watch CustomResourceDefinitions, so safe-start is
+    # disabled and every controller starts now" on a clean, from-scratch
+    # install with zero pre-existing CRDs/MRDs.
+    permissionRequests:
+      - apiGroups:
+          - apiextensions.k8s.io
+        resources:
+          - customresourcedefinitions
+        verbs:
+          - get
+          - list
+          - watch
