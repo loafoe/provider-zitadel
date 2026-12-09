@@ -60,6 +60,42 @@ Neither form replaces the other; use whichever suits your cluster.
 crossplane xpkg install provider ghcr.io/loafoe/provider-zitadel:<version>
 ```
 
+## Safe start: install only the kinds you use
+
+The provider declares Crossplane's `safe-start` capability. By default
+Crossplane still activates every kind, same as any other provider — nothing
+changes unless you opt in.
+
+A cluster that starts Crossplane with `provider.defaultActivations` set to an
+empty list instead gets **no CRD at all** for a kind until a
+`ManagedResourceActivationPolicy` names it, and that kind's controller only
+starts once its CRD exists:
+
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: zitadel
+spec:
+  activate:
+    - organizations.zitadel.m.crossplane.io
+    - projects.zitadel.m.crossplane.io
+```
+
+With 100 kinds registered, most clusters only ever touch a handful — this
+keeps the other 90-odd out of `kubectl get crd` entirely instead of shipping
+every one on every install. Activate the kinds your references point at too:
+a `Project` that names its organization through `organizationRef` needs the
+`Organization` kind active as well.
+
+Activation is a one-way ratchet: once a kind is Active it stays Active, even
+across an upgrade or a narrower activation policy later. Deactivating a kind
+is not supported.
+
+The full project README covers the Crossplane-side mechanics (the
+`provider.defaultActivations` flag, the RBAC grant that lets the provider
+watch for its own CRDs) in more detail.
+
 ## Configure
 
 The provider authenticates as a Zitadel **service account**. Give it a machine
