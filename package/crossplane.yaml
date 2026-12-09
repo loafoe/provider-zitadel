@@ -13,28 +13,34 @@ spec:
   # safe-start: Crossplane installs the CRD of a managed resource kind only once a
   # ManagedResourceActivationPolicy activates it, and the controllers wait for
   # their CRD to exist (see cmd/provider/main.go).
+  #
+  # canWatchCRDs (cmd/provider/main.go) probes get/list/watch on
+  # CustomResourceDefinitions via a SelfSubjectAccessReview before enabling the
+  # safe-start gate. In Crossplane v2 that grant is automatic and unconditional
+  # whenever a ProviderRevision's status.capabilities contains "safe-start"
+  # (internal/controller/rbac/provider/roles/roles.go in crossplane/crossplane
+  # -- it appends a view rule on apiextensions.k8s.io customresourcedefinitions
+  # straight to the "system" ClusterRole, no package-declared permission
+  # request involved). There is no spec.controller.permissionRequests field on
+  # Crossplane v2's meta.pkg.crossplane.io/v1 Provider schema at all (checked
+  # pkg/meta/v1/provider_types.go in github.com/crossplane/crossplane/v2 --
+  # only spec.capabilities exists; permissionRequests was v1.x-only). A
+  # previous version of this file declared one anyway, left over from v1.x
+  # RBAC manager behavior; it was silently ignored by any v2 cluster and is
+  # no longer here.
+  #
+  # This capability line is also the reason the xpkg build tooling matters:
+  # Crossplane CLI v1.20.0 (crank, this repo's old pinned build tool) unmarshals
+  # this file into a meta Provider type that predates spec.capabilities
+  # entirely, silently dropping it when it re-serializes the packaged
+  # package.yaml -- confirmed on a real pulled v0.5.3 image (both ghcr.io and
+  # xpkg.upbound.io copies, identical layer digest) and the live rpi cluster
+  # (every zitadel ManagedResourceDefinition came up Active regardless of this
+  # capability, since Crossplane v2 defaults an MRD to Active whenever
+  # status.capabilities doesn't contain "safe-start" -- see
+  # CustomToManagedResourceDefinitions in
+  # internal/controller/pkg/revision/reconciler.go). Fixed by bumping this
+  # repo's build/ submodule to a commit that moved CROSSPLANE_CLI_VERSION to
+  # v2.5.0 -- build/makelib/k8s_tools.mk.
   capabilities:
     - safe-start
-  controller:
-    # canWatchCRDs (cmd/provider/main.go) probes get/list/watch on
-    # CustomResourceDefinitions via a SelfSubjectAccessReview before enabling
-    # the safe-start gate, and falls back to "every controller starts now"
-    # if denied. Declaring the capability above with no matching RBAC grant
-    # here means that probe always fails: the RBAC manager generates this
-    # provider's ClusterRole purely from the CRDs it ships (full access to
-    # its own managed resource types), which says nothing about the
-    # apiextensions.k8s.io group CRDs themselves live in. Without this,
-    # safe-start silently never activates on any cluster -- confirmed live
-    # on rpi: v0.5.1 ("Cannot create controller manager" crash fixed) still
-    # logged "Cannot watch CustomResourceDefinitions, so safe-start is
-    # disabled and every controller starts now" on a clean, from-scratch
-    # install with zero pre-existing CRDs/MRDs.
-    permissionRequests:
-      - apiGroups:
-          - apiextensions.k8s.io
-        resources:
-          - customresourcedefinitions
-        verbs:
-          - get
-          - list
-          - watch
