@@ -170,6 +170,16 @@ jobs:
             echo "Digest: \`${digest}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Reads the capability back out of the real published image, not the
+      # source file -- v0.5.1 through v0.5.3 all shipped with
+      # spec.capabilities silently dropped by the build tooling (a stale
+      # build/ submodule pin downloading the legacy pre-v2 Crossplane CLI),
+      # and nothing caught it before release for three releases in a row.
+      # Runs before signing/promotion so a regression here blocks both.
+      # See hack/verify-package-capabilities.sh for the full story.
+      - name: Verify the published package still declares safe-start
+        run: hack/verify-package-capabilities.sh safe-start "${IMAGE}@${{ steps.meta.outputs.digest }}"
+
       # Sign the image indexes, not the tags: a signature has to cover the exact
       # bytes a consumer pulls. The package signature is the one Crossplane
       # itself checks when package signature verification is enabled.
