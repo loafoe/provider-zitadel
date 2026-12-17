@@ -108,12 +108,33 @@ func TestRecover(t *testing.T) {
 			byName:  func() (*thing, error) { return nil, boom },
 			wantErr: true,
 		},
-		"UserSuppliedExternalName": {
-			reason:    "A user supplied external name is not resolved",
-			external:  "my-resource",
-			byID:      func(id string) (*thing, error) { return found, nil },
+		"NonNumericExternalNameByName": {
+			reason:   "A non numeric external name, such as the metadata.name crossplane-runtime's default initializer sets, falls back to the name search",
+			external: "my-resource",
+			byID: func(id string) (*thing, error) {
+				return nil, errors.New("byID must not be called with a non numeric ID")
+			},
 			byName:    func() (*thing, error) { return found, nil },
+			wantID:    "42",
+			wantFound: true,
+		},
+		"NonNumericExternalNameNotFound": {
+			reason:   "A non numeric external name whose name search finds nothing reports not-found, so the resource is created",
+			external: "my-resource",
+			byID: func(id string) (*thing, error) {
+				return nil, errors.New("byID must not be called with a non numeric ID")
+			},
+			byName:    func() (*thing, error) { return nil, nil },
 			wantFound: false,
+		},
+		"NonNumericExternalNamePinnedID": {
+			reason:    "A pinned spec ID wins over a non numeric external name",
+			external:  "my-resource",
+			pinned:    "43",
+			byID:      func(id string) (*thing, error) { return &thing{ID: id}, nil },
+			byName:    func() (*thing, error) { return nil, errors.New("byName must not be called when an ID is pinned") },
+			wantID:    "43",
+			wantFound: true,
 		},
 		"IDNotFound": {
 			reason:    "A Zitadel not-found on the external name reports not-found",

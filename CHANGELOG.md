@@ -54,6 +54,18 @@ All notable changes to this provider are recorded here. The format follows
 
 ### Fixed
 
+- **An existing object is found by name again, instead of being created twice.**
+  Before the first `Observe` of a new managed resource, crossplane-runtime's
+  default initializer sets its external name to `metadata.name`. `Recover`
+  treated any non numeric external name as one a user had set and reported the
+  object as missing without searching for it, so the name search never ran for a
+  new resource. A full management policy then created a second object, and an
+  `Observe`-only resource could never adopt one made outside Crossplane. A non
+  numeric external name is now treated like no external name: the pinned
+  `spec.forProvider.id` is used if set, otherwise the name search. Affects
+  `Organization`, `Project`, `OIDCApplication`, `HumanUser` and
+  `ServiceAccount`, the five kinds that recover by name.
+
 - **A policy with an omitted field no longer reports drift forever.** Every field
   of every policy is optional in the CRD, but each driver's drift check compared
   every field against what Zitadel holds. `Desired` has to turn an unset field
