@@ -41,15 +41,18 @@ func IsZitadelID(s string) bool {
 //
 //   - On a normal reconcile the external name annotation holds the Zitadel ID
 //     of the resource.
-//   - After the annotation was lost - or when the user pinned a custom ID
+//   - Without an ID in the external name - or when the user pinned a custom ID
 //     through spec.forProvider.id - the resource is looked up by that ID.
-//   - A user supplied (non numeric) external name is never resolved: the
-//     resource may or may not exist, and the reconciler will (re)create it if
-//     Zitadel does not know it.
+//   - A non numeric external name is not an ID, so it is treated like no
+//     external name at all. That is the usual case for a new managed resource:
+//     before its first Observe, crossplane-runtime's default initializer sets the
+//     external name to metadata.name, so an object that already exists in
+//     Zitadel would otherwise never be found and would be created a second time.
 //
 // byName is the last resort: it searches the resource by name within its
 // organization or project, which is what makes the provider idempotent across
-// provider restarts and Crossplane reinstalls.
+// provider restarts and Crossplane reinstalls, and lets an Observe-only managed
+// resource adopt an object that was created outside Crossplane.
 //
 // It returns the found resource and true, or the zero value and false when the
 // resource does not exist.
@@ -57,12 +60,7 @@ func Recover[T any](externalName, pinnedID string, byID func(string) (T, error),
 	var zero T
 
 	switch {
-	case externalName != "":
-		if !IsZitadelID(externalName) {
-			// A user supplied external name cannot be resolved.
-			return zero, false, nil
-		}
-
+	case IsZitadelID(externalName):
 		return lookup(byID, externalName)
 
 	case pinnedID != "":
